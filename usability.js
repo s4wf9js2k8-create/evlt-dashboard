@@ -12,6 +12,7 @@ function evltHasActiveWork(){
   if([...document.querySelectorAll('.modal-overlay')].some(el=>getComputedStyle(el).display!=='none'))return true;
   if(typeof opsSaving!=='undefined'&&opsSaving)return true;
   if(typeof evltRotaSaving!=='undefined'&&evltRotaSaving)return true;
+  if(typeof evltDashboardDirty==='function'&&evltDashboardDirty())return true;
   if(typeof evltRolePermissionsDirty!=='undefined'&&evltRolePermissionsDirty)return true;
   if(typeof loftDraft!=='undefined'&&loftDraft)return true;
   if(document.getElementById('itemCodeEditor')?.style.display==='block')return true;
@@ -48,7 +49,7 @@ function evltSyncMenu(open){
 }
 function evltSettingsJump(){
   if(currentView!=='settings'||document.getElementById('evltSettingsJump'))return;
-  const definitions=[['My admin account','My account'],['Volunteer email sign-ups','Sign-ups'],['Access & Permissions','Permissions'],['Dashboard layout','Dashboard layout'],['Dashboard banners','Banners & alerts'],['Data exports','Backups']];
+  const definitions=[['My admin account','My account'],['Volunteer email sign-ups','Sign-ups'],['Access & Permissions','Permissions'],['Dashboard Configuration','Dashboard layout'],['Dashboard banners','Banners & alerts'],['Data exports','Backups']];
   const nav=document.createElement('nav');nav.id='evltSettingsJump';nav.className='evlt-settings-jump';nav.setAttribute('aria-label','Settings sections');
   definitions.forEach(([title,label],index)=>{const heading=[...document.querySelectorAll('#content h3')].find(h=>h.textContent.trim()===title);if(!heading)return;const section=heading.closest('.card');section.id='evlt-settings-'+index;section.classList.add('evlt-settings-section');const button=document.createElement('button');button.className='btn btn-secondary btn-sm';button.textContent=label;button.onclick=()=>section.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});nav.appendChild(button);});
   document.querySelector('#content .page-header')?.after(nav);

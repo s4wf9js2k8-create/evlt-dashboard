@@ -120,54 +120,13 @@
 
       function getDashboardConfig() {
         const stored = db.dashboardConfig || {};
+        const central = evltDashboardConfiguration();
         const knownKeys = DASHBOARD_WIDGETS.map(widget => widget.key);
-        const storedOrder = Array.isArray(stored.order) ? stored.order : knownKeys;
+        const storedOrder = central.order || (Array.isArray(stored.order) ? stored.order : knownKeys);
         return {
-          enabled: { ...Object.fromEntries(knownKeys.map(key => [key, true])), ...(stored.enabled || {}) },
+          enabled: { ...Object.fromEntries(knownKeys.map(key => [key, true])), ...(central.widgets || {}) },
           order: [...new Set([...storedOrder.filter(key => knownKeys.includes(key)), ...knownKeys.filter(key => !storedOrder.includes(key))])]
         };
-      }
-
-      function renderDashboardWidgetSettings() {
-        const config = getDashboardConfig();
-        const container = document.getElementById('dashboardWidgetSettings');
-        if (!container) return;
-        container.innerHTML = config.order.map((key, index) => {
-          const widget = DASHBOARD_WIDGETS.find(item => item.key === key);
-          return `<div style="display:flex;align-items:center;gap:.55rem;padding:.45rem 0;border-bottom:1px solid var(--border-subtle);">
-            <input type="checkbox" aria-label="Show ${escapeHtml(widget.label)}" ${config.enabled[key] ? 'checked' : ''} onchange="setDashboardWidgetEnabled('${key}', this.checked)">
-            <span style="flex:1;font-size:.8rem;">${escapeHtml(widget.label)}</span>
-            <button type="button" class="btn btn-secondary btn-sm" aria-label="Move ${escapeHtml(widget.label)} up" title="Move up" onclick="moveDashboardWidget('${key}', -1)" ${index === 0 ? 'disabled' : ''}><i data-lucide="arrow-up"></i></button>
-            <button type="button" class="btn btn-secondary btn-sm" aria-label="Move ${escapeHtml(widget.label)} down" title="Move down" onclick="moveDashboardWidget('${key}', 1)" ${index === config.order.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-down"></i></button>
-          </div>`;
-        }).join('');
-        if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
-      }
-
-      function saveDashboardConfig(config) {
-        db.dashboardConfig = config;
-        dbUpdate({ dashboardConfig: config }).then(saved => {
-          if (saved && currentView === 'dashboard') renderDashboard();
-          if (saved && currentView === 'settings') renderDashboardWidgetSettings();
-        });
-      }
-
-      function setDashboardWidgetEnabled(key, enabled) {
-        if (!currentUser || !currentUser.isSystemAdmin) return;
-        const config = getDashboardConfig();
-        if (!DASHBOARD_WIDGETS.some(widget => widget.key === key)) return;
-        config.enabled[key] = Boolean(enabled);
-        saveDashboardConfig(config);
-      }
-
-      function moveDashboardWidget(key, offset) {
-        if (!currentUser || !currentUser.isSystemAdmin) return;
-        const config = getDashboardConfig();
-        const index = config.order.indexOf(key);
-        const target = index + offset;
-        if (index < 0 || target < 0 || target >= config.order.length) return;
-        [config.order[index], config.order[target]] = [config.order[target], config.order[index]];
-        saveDashboardConfig(config);
       }
 
       const ACCOUNT_ACCESS_PAGES = ALL_PAGES.concat([{ key: 'myAccount', label: 'My Account', icon: 'user-cog', section: 'Session' },
@@ -666,6 +625,7 @@
         }
         syncNotificationReadTime();
         if (databaseListener || Object.keys(pageDatabaseListeners).length) return;
+        evltAttachDashboardConfiguration();
         if (currentUser.isSystemAdmin) {
           databaseListener = snapshot => {
             const val = snapshot.val();
@@ -708,7 +668,7 @@
               ) || null;
             }
             if (loaded.size === dataKeys.length) {
-              if (currentUser && !userHasAccess(currentView)) currentView = pageKeys[0];
+              if (currentUser && !userHasAccess(currentView)) currentView = pageKeys.find(userHasAccess) || 'dashboard';
               if (db.notifications) processIncomingNotifications();
               renderInitialApp();
             }
@@ -786,7 +746,7 @@
           showLoginPage();
         } else {
           if (!userHasAccess(currentView)) {
-            const firstPage = grantedPageKeys(currentUser.grantedPages)[0];
+            const firstPage = grantedPageKeys(currentUser.grantedPages).find(userHasAccess) || 'dashboard';
             if (firstPage) currentView = firstPage;
           }
           hideLoginPage();
@@ -1799,6 +1759,8 @@
 
       let pageDatabaseListeners = {};
       function detachDatabaseListener() {
+        if (database && evltDashboardListener) database.ref('EVLT_DASHBOARD_CONFIGURATION/current').off('value',evltDashboardListener);
+        evltDashboardListener=null; evltDashboardState=null; evltDashboardDraft=null;
         if (database && databaseListener) database.ref('EVLT_ADMIN_DB').off('value', databaseListener);
         databaseListener = null;
         if (database) Object.keys(pageDatabaseListeners).forEach(key => database.ref('EVLT_ADMIN_DB/' + key).off('value', pageDatabaseListeners[key]));
@@ -2187,6 +2149,7 @@
 
       function userHasAccess(pageKey) {
         if (!currentUser) return false;
+        if (!evltModuleEnabled(pageKey)) return false;
         if (currentUser.isSystemAdmin) return true;
         if (pageKey === 'myAccount' && !currentUser.volData) return false;
         return currentUser.grantedPages && currentUser.grantedPages[pageKey] === true;
@@ -2212,7 +2175,7 @@
             const unread = p.key === 'notifications' ? getUnreadNotificationCount() : 0;
             html += `
               <a href="#" class="${currentView === p.key ? 'active' : ''}" onclick="navigate('${p.key}'); return false;">
-                <i data-lucide="${p.icon}"></i> ${p.label}
+                <i data-lucide="${p.icon}"></i> ${evltDashboardPageLabel(p)}
                 ${unread > 0 ? `<span class="cal-badge" style="margin-left:auto;">${unread}</span>` : ''}
               </a>
             `;
@@ -2268,6 +2231,7 @@
 
       function navigate(view) {
         const isNewPage = view !== currentView;
+        if (isNewPage && evltDashboardDirty() && !confirm('Leave Dashboard Configuration with unsaved changes? Your draft will be retained for this session.')) return;
         if (!userHasAccess(view)) {
           alert('Access Restricted: You do not have permission to view this page.');
           return;
@@ -2303,6 +2267,7 @@
           default: renderDashboard();
         }
         evltEnhancePage(view);
+        evltApplyDashboardParts();
         if (isNewPage) { window.scrollTo(0, 0); document.getElementById('content')?.focus({preventScroll:true}); }
       }
 
@@ -2891,7 +2856,7 @@
               <h2>Operations Dashboard</h2>
               <p>Railway daily safety inspections and site activity overview (${formatDisplayDate(todayStr)}).</p>
             </div>
-            <button class="btn btn-primary btn-sm" onclick="openIncidentModal()">
+            <button data-dashboard-module="incidents" class="btn btn-primary btn-sm" onclick="openIncidentModal()">
               <i data-lucide="alert-triangle"></i> Report Defect / Red Tag
             </button>
           </div>
@@ -2951,14 +2916,14 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr class="checks-row" onclick="openOpCheckModal('trackWalk')">
+                    <tr data-dashboard-part="trackWalk" class="checks-row" onclick="openOpCheckModal('trackWalk')">
                       <td><strong>Track Walk</strong></td>
                       <td>${daily.trackWalk?.inspector ? escapeHtml(daily.trackWalk.inspector) : '<span style="color:var(--text-muted);">Unassigned</span>'}</td>
                       <td style="text-align:center;">${renderResultIcon(daily.trackWalk?.result)}</td>
                       <td>${daily.trackWalk?.result === 'Fail' ? `<span class="fail-reason">Reason: ${escapeHtml(daily.trackWalk?.notes)}</span>` : escapeHtml(daily.trackWalk?.notes || '-')}</td>
                       <td style="text-align:right;"><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); openOpCheckModal('trackWalk')">Edit Check</button></td>
                     </tr>
-                    <tr class="checks-row" onclick="openOpCheckModal('testRun')">
+                    <tr data-dashboard-part="testRun" class="checks-row" onclick="openOpCheckModal('testRun')">
                       <td><strong>Test Run</strong></td>
                       <td>${daily.testRun?.inspector ? escapeHtml(daily.testRun.inspector) : '<span style="color:var(--text-muted);">Unassigned</span>'}</td>
                       <td style="text-align:center;">${renderResultIcon(daily.testRun?.result)}</td>
@@ -3006,6 +2971,7 @@
           </div>
         `;
         applyDashboardConfig();
+        evltApplyDashboardParts();
         if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
       }
 
@@ -4760,7 +4726,7 @@
               <p>Safety defects, lockout red-tags, and maintenance action tracking.</p>
             </div>
             <div style="display:flex;gap:.4rem;flex-wrap:wrap;">
-              <button class="btn btn-primary btn-sm" onclick="openIncidentModal()">
+              <button data-dashboard-module="incidents" class="btn btn-primary btn-sm" onclick="openIncidentModal()">
                 <i data-lucide="plus"></i> Report Defect
               </button>
               <button class="btn btn-secondary btn-sm" onclick="exportIncidentsCsv()"><i data-lucide="download"></i> Export CSV</button>
@@ -8287,8 +8253,8 @@
           </div>
 
           <div class="card" style="padding:1.25rem;margin-bottom:1.25rem;">
-            <h3 style="font-size:.95rem;font-weight:700;margin-bottom:.5rem;">Dashboard layout</h3>
-            <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:.75rem;">Choose which dashboard sections are shown and change their order. This layout applies to everyone.</p>
+            <h3 style="font-size:.95rem;font-weight:700;margin-bottom:.5rem;">Dashboard Configuration</h3>
+            <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:.75rem;">Choose a shared preset or configure modules and widgets. Existing role permissions still apply.</p>
             <div id="dashboardWidgetSettings" aria-live="polite"></div>
           </div>
 

@@ -396,3 +396,28 @@ export const sendScheduledBannerNotifications = onSchedule(
     logger.info('Automatic banner notifications checked', { banners: banners.length, delivered });
   }
 );
+
+import './dashboard-model.js';
+// Isolated from operational data. A transaction commits configuration and immutable
+// before/after history together and rejects stale drafts from another administrator.
+export const saveDashboardConfiguration=onCall({region:'europe-west1',cors:true,maxInstances:3},async request=>{
+ const uid=request.auth?.uid;
+ if(!uid||request.auth.token.email_verified!==true)throw new HttpsError('unauthenticated','Sign in with a verified account.');
+ if((await getDatabase().ref('EVLT_SYSTEM_ADMIN_UIDS/'+uid).get()).val()!==true)throw new HttpsError('permission-denied','System Administrator access is required.');
+ let config;try{config=globalThis.EVLTDashboardModel.validate(request.data?.config);}catch{throw new HttpsError('invalid-argument','Invalid dashboard configuration.');}
+ const expected=request.data?.expectedRevision;if(!Number.isSafeInteger(expected)||expected<0)throw new HttpsError('invalid-argument','Invalid revision.');
+ const ref=getDatabase().ref('EVLT_DASHBOARD_CONFIGURATION'),id=ref.child('history').push().key,at=Date.now();
+ // Populate this worker's local transaction cache before checking the revision.
+ const keepCache=()=>{}; ref.on('value',keepCache);
+ let saved;
+ try {
+ await ref.once('value');
+ saved=await ref.transaction(state=>{
+  state=state||{};if((state.current?.revision||0)!==expected)return;
+  const previous=globalThis.EVLTDashboardModel.normal(state.current?.config);
+  return {...state,current:{config,revision:expected+1},history:{...state.history,[id]:{uid,email:request.auth.token.email||'',at,previous,next:config}}};
+ });
+ } finally {ref.off('value',keepCache);}
+ if(!saved.committed)throw new HttpsError('aborted','Another administrator changed the configuration. Discard your draft and review the latest settings.');
+ return {saved:true,current:saved.snapshot.child('current').val()};
+});
