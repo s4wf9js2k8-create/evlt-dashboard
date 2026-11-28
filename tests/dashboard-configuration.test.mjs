@@ -46,3 +46,15 @@ test('Save handler enforces verified admin, atomic history, and stale draft reje
  const result=await save(req);assert.equal(result.current.revision,1);assert.equal(state.history['history-key'].uid,'admin');assert.equal(state.history['history-key'].previous.mode,'full');assert.equal(state.history['history-key'].next.mode,'simple');
  await assert.rejects(()=>save(req),e=>e.code==='aborted');assert.equal(state.current.revision,1);
 });
+test('Configuration save bypasses messaging, sends verified auth, and keeps drafts on failure',async()=>{
+ const calls=[],notices=[];
+ const context=vm.createContext({EVLTDashboardModel:M,window:{addEventListener(){}},currentUser:{isSystemAdmin:true},document:{getElementById:()=>null},navigator:{onLine:true},auth:{currentUser:{getIdToken:async()=>'test-id-token'}},firebaseConfig:{projectId:'test-project'},firebase:{app(){throw new Error('Messaging-dependent SDK must not be called');}},structuredClone,confirm:()=>true,evltToast:(m)=>notices.push(m),renderSidebar:()=>{},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({result:{saved:true,current:{config:M.preset('simple'),revision:1}}})};}});
+ vm.runInContext(fs.readFileSync('dashboard-configuration.js','utf8'),context);
+ vm.runInContext("evltDashboardDraft=EVLTDashboardModel.preset('simple')",context);
+ await vm.runInContext('evltDashboardSave()',context);
+ assert.equal(calls.length,1);assert.equal(calls[0].options.headers.Authorization,'Bearer test-id-token');assert.equal(JSON.parse(calls[0].options.body).data.config.mode,'simple');assert.match(calls[0].url,/saveDashboardConfiguration$/);assert.equal(vm.runInContext('evltDashboardDraft',context),null);
+ context.fetch=async()=>({ok:false,json:async()=>({error:{message:'Another administrator changed the configuration.'}})});
+ vm.runInContext("evltDashboardDraft=EVLTDashboardModel.preset('full')",context);
+ await vm.runInContext('evltDashboardSave()',context);assert.equal(vm.runInContext('evltDashboardDraft.mode',context),'full');assert.match(notices.at(-1),/Another administrator/);
+ context.navigator.onLine=false;await vm.runInContext('evltDashboardSave()',context);assert.match(notices.at(-1),/offline/);assert.equal(vm.runInContext('evltDashboardDraft.mode',context),'full');
+});
