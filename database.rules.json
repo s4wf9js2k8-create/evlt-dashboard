@@ -1,5 +1,14 @@
 {
   "rules": {
+    "EVLT_DASHBOARD_CONFIGURATION": {
+      ".write": false,
+      "current": {
+        ".read": "(auth != null && auth.token.email_verified == true && root.child('EVLT_SYSTEM_ADMIN_UIDS').child(auth.uid).val() == true) || (auth != null && auth.token.email_verified == true && root.child('EVLT_ACCOUNT_BINDINGS').child(auth.uid).child('approved').val() == true && root.child('EVLT_ACCOUNT_BINDINGS').child(auth.uid).child('email').val() == auth.token.email)"
+      },
+      "history": {
+        ".read": "auth != null && auth.token.email_verified == true && root.child('EVLT_SYSTEM_ADMIN_UIDS').child(auth.uid).val() == true"
+      }
+    },
     ".read": false,
     ".write": false,
     "EVLT_SYSTEM_ADMIN_UIDS": {

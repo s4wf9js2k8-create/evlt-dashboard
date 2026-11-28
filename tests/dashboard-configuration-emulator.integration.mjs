@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+assert.equal(process.env.FIREBASE_DATABASE_EMULATOR_HOST,'127.0.0.1:19000','Never run against production');
+const require=createRequire(new URL('../functions/package.json',import.meta.url));
+const {initializeApp,deleteApp}=require('firebase-admin/app');
+const {getDatabase}=require('firebase-admin/database');
+const config={projectId:'demo-evlt-operations',databaseURL:'https://demo-evlt-operations-default-rtdb.firebaseio.com'};
+const seed=initializeApp(config),db=getDatabase(seed),apps=[];
+const user=(uid,verified=true)=>{const app=initializeApp({...config,databaseAuthVariableOverride:{uid,token:{email:uid+'@example.test',email_verified:verified}}},uid+verified);apps.push(app);return getDatabase(app);};
+await db.ref().set({EVLT_SYSTEM_ADMIN_UIDS:{admin:true},EVLT_ACCOUNT_BINDINGS:{reader:{approved:true,email:'reader@example.test',grantedPages:{dashboard:true}}},EVLT_ADMIN_DB:{historicalArchive:[{id:'keep'}]}});
+const {saveDashboardConfiguration}=await import('../functions/index.js');
+const M=globalThis.EVLTDashboardModel;
+const call=(uid,config,expectedRevision=0)=>saveDashboardConfiguration.run({auth:{uid,token:{email:uid+'@example.test',email_verified:true}},data:{config,expectedRevision}});
+try{
+ await assert.rejects(()=>call('reader',M.preset('simple')),/Administrator/);
+ await call('admin',M.preset('simple'));
+ const reader=user('reader'),admin=user('admin'),unapproved=user('stranger'),unverified=user('reader',false);
+ assert.equal((await reader.ref('EVLT_DASHBOARD_CONFIGURATION/current/config/mode').get()).val(),'simple');
+ await assert.rejects(()=>reader.ref('EVLT_DASHBOARD_CONFIGURATION/current/config/mode').set('full'),/permission.denied/i);
+ await assert.rejects(()=>admin.ref('EVLT_DASHBOARD_CONFIGURATION/current/config/mode').set('full'),/permission.denied/i);
+ await assert.rejects(()=>reader.ref('EVLT_DASHBOARD_CONFIGURATION/history').get(),/permission.denied/i);
+ await assert.rejects(()=>unapproved.ref('EVLT_DASHBOARD_CONFIGURATION/current').get(),/permission.denied/i);
+ await assert.rejects(()=>unverified.ref('EVLT_DASHBOARD_CONFIGURATION/current').get(),/permission.denied/i);
+ const history=(await admin.ref('EVLT_DASHBOARD_CONFIGURATION/history').get()).val();assert.equal(Object.keys(history).length,1);const entry=Object.values(history)[0];assert.equal(entry.previous.mode,'full');assert.equal(entry.next.mode,'simple');assert.equal(entry.uid,'admin');
+ const second=user('reader2');await db.ref('EVLT_ACCOUNT_BINDINGS/reader2').set({approved:true,email:'reader2@example.test'});
+ await call('admin',M.preset('full'),1);
+ assert.equal((await second.ref('EVLT_DASHBOARD_CONFIGURATION/current/config/mode').get()).val(),'full');
+ await assert.rejects(()=>call('admin',M.preset('simple'),1),/Another administrator/);
+ const latest=Object.values((await admin.ref('EVLT_DASHBOARD_CONFIGURATION/history').get()).val()).sort((a,b)=>b.at-a.at)[0];
+ await call('admin',latest.previous,2);assert.equal((await reader.ref('EVLT_DASHBOARD_CONFIGURATION/current/config/mode').get()).val(),'simple');
+ const concurrent=await Promise.allSettled([call('admin',M.preset('full'),3),call('admin',M.preset('simple'),3)]);assert.equal(concurrent.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal(Object.keys((await admin.ref('EVLT_DASHBOARD_CONFIGURATION/history').get()).val()).length,4);
+ assert.deepEqual((await db.ref('EVLT_ADMIN_DB/historicalArchive').get()).val(),[{id:'keep'}]);
+ console.log('Production rules: config read isolation, all client writes denied, admin-only history; actual save handler persistence across connections, stale rejection and preserved records passed.');
+}finally{for(const app of apps)await deleteApp(app);await deleteApp(seed);}
