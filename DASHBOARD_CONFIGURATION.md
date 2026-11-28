@@ -4,7 +4,13 @@ Development branch: `feature/dashboard-configuration`.
 Original checkpoint: `045cd330ed7d9e4bc7e255a5fe86eda1a0149559`.
 Local backup branch: `backup/pre-dashboard-configuration`.
 Local checkpoint tag: `checkpoint/pre-dashboard-configuration`.
-No production deployment or production data writes were performed.
+Released on 2026-11-28 after the user explicitly authorised production deployment.
+Firebase rules and saveDashboardConfiguration were deployed before merging PR #16
+and publishing through GitHub Pages. Initial Simple configuration (revision 1)
+was then saved with before/after audit history under the authenticated Google
+project administrator identity, labelled as a release initialisation. A conditional
+ETag write ensured no existing configuration was overwritten. Operational records
+were not changed.
 
 ## Inventory and integration
 
@@ -109,7 +115,7 @@ or closing the tab. Refreshing after confirmation discards the draft.
 - tests/dashboard-configuration.test.mjs: presets, registry parity, permission
   composition, malformed values, save authentication, stale edits and history tests.
 
-## Verification and release gates
+## Verification and remaining checks
 
 Passed: npm run build; npm run lint; node --test tests/*.test.mjs
 functions/*test.mjs; each tests/*.test.cjs run with Node; git diff --check.
@@ -126,8 +132,12 @@ warnings; packaging now includes those files.
 
 Still required before release: authenticated desktop/mobile tests of full workflows, including Test Run/Track Walk;
 real two-device persistence and concurrent administrator tests; trustee confirmation
-that existing alerts/banners satisfy Noticeboard; review and approval. The UI and
-callable/rules must be released together after approval. Do not deploy the UI alone.
+that existing alerts/banners satisfy Noticeboard; review and approval. The UI, callable and rules have now been released. The live callable rejects
+unauthenticated requests with HTTP 401; GitHub Pages deployment succeeded; the
+served configuration script matches the reviewed implementation; an independent
+Firebase CLI read confirms Simple mode is saved. Existing Cloudflare Worker checks
+also fail on the unchanged baseline; this release uses the successful GitHub Pages
+deployment and the Firebase deployment.
 
 Review preservation using git diff checkpoint/pre-dashboard-configuration and verify
 all existing data collections and operational implementations remain intact.
